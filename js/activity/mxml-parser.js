@@ -606,7 +606,7 @@ function _drumName(noteEl, instrumentMap) {
 
 // Inverse of js/mxml.js's _MAJOR_FIFTHS: a <fifths> count -> the major-key tonic
 // (ASCII sharp/flat) that carries it. Only the -7..7 range js/mxml.js's own range
-// check allows through for a *major* key; see _keySignature for how a non-major
+// check allows through for a *major* key; see _readKeySignature for how a non-major
 // mode's fifths count is converted back to this range before the lookup.
 const _MXML_FIFTHS_TO_MAJOR_TONIC = {
     "-7": "Cb",
@@ -747,24 +747,17 @@ function _directionDynamicVolume(directionEl) {
     return _dynamicVolume(directionEl.querySelector(":scope > direction-type > dynamics"));
 }
 
-/**
- * A part's key signature as a Music Blocks {root, mode} pair, from its first
- * <attributes><key><fifths> (+ optional <mode>), defaulting to C major when
- * absent, unparseable, or outside the range a reasonable key signature covers.
- *
- * <fifths> alone only pins down the major key it belongs to; <mode> (when
- * present) says which of that major key's relative modes the music is
- * actually in, found by reversing js/mxml.js's own _keyFifths formula:
- * fifths = majorTonicFifths + modeOffset, so majorTonicFifths = fifths - modeOffset.
- *
- * @param {Element} partEl - a MusicXML <part> element
- * @returns {{root: string, mode: string}}
- */
-function _keySignature(partEl) {
-    const keyEl = partEl.querySelector(":scope > measure:first-child > attributes > key");
-    return _readKeySignature(keyEl) ?? { root: "C", mode: "major" };
+// A numbered key applies to its staff. An unnumbered key applies to the part.
+function _mxmlStaffKey(attributesEl, staff) {
+    const keys = attributesEl ? [...attributesEl.querySelectorAll(":scope > key")] : [];
+    const keyEl =
+        keys.find(key => key.getAttribute("number") === staff) ??
+        keys.find(key => !key.hasAttribute("number"));
+    return _readKeySignature(keyEl);
 }
 
+// Reverse the exporter's fifths = majorTonicFifths + modeOffset formula to
+// recover the tonic of the declared mode from the written key signature.
 function _readKeySignature(keyEl) {
     const fifthsText = keyEl && _text(keyEl, "fifths");
     if (fifthsText === null || fifthsText === undefined || fifthsText.trim() === "") return null;
@@ -1959,6 +1952,9 @@ function _splitPartVoices(partEl) {
  * sees, since a tied note is sung as one syllable.
  *
  * @param {Element} partEl - a MusicXML <part> element
+ * @param {string} staff - staff number of the imported voice
+ * @param {string} importedVoice - voice identifier for matching directions
+ * @param {{root: string, mode: string}} initialKey
  * @param {number} blockId - the next free block id (the preamble's last id + 1)
  * @param {number} chainPrevId - the block id the first note should connect from
  * @param {{beats: number, beatType: number}} timeSignature
@@ -1971,6 +1967,9 @@ function _splitPartVoices(partEl) {
  */
 function _processPart(
     partEl,
+    staff,
+    importedVoice,
+    initialKey,
     blockId,
     chainPrevId,
     timeSignature,
@@ -2007,21 +2006,9 @@ function _processPart(
     let currentTempoBpm = initialTempoBpm;
     let nextTempoIndex = 0;
     let pendingVolumes = [];
-    let currentKey = _keySignature(partEl);
+    let currentKey = initialKey;
     let pendingKey = null;
     let deferredKey = null;
-    let importedVoice = "1";
-
-    outer: for (const measureEl of partEl.querySelectorAll(":scope > measure")) {
-        for (const child of measureEl.children) {
-            if (child.tagName === "backup") break;
-            if (child.tagName !== "note") continue;
-            if (child.querySelector(":scope > chord, :scope > grace") !== null) continue;
-
-            importedVoice = _text(child, "voice")?.trim() || "1";
-            break outer;
-        }
-    }
 
     const emitNote = (duration, content, lyrics = [], staccato = false) => {
         let startId = blockId;
@@ -2123,7 +2110,7 @@ function _processPart(
                 if (divisionsText !== null) divisions = Number(divisionsText);
                 const transposeEl = _staffOneTranspose(child);
                 if (transposeEl !== null) interval = _transposeInterval(transposeEl);
-                const key = _readKeySignature(child.querySelector(":scope > key"));
+                const key = _mxmlStaffKey(child, staff);
                 const activeKey = deferredKey ?? currentKey;
                 if (key && (key.root !== activeKey.root || key.mode !== activeKey.mode)) {
                     if (tieDuration !== null || firstEndingBodyTie !== null) deferredKey = key;
@@ -2440,7 +2427,14 @@ function _buildPartBlocks(
     instrumentName
 ) {
     const timeSignature = _initialTimeSignature(partEl);
-    const keySignature = _keySignature(partEl);
+    // A split part contains one voice. Its voice ID and staff number are independent.
+    const firstNote = [...partEl.querySelectorAll(":scope > measure > note")].find(
+        note => note.querySelector(":scope > chord, :scope > grace") === null
+    );
+    const staff = (firstNote && _text(firstNote, "staff")?.trim()) || "1";
+    const importedVoice = (firstNote && _text(firstNote, "voice")?.trim()) || "1";
+    const firstAttributes = partEl.querySelector(":scope > measure:first-child > attributes");
+    const keySignature = _mxmlStaffKey(firstAttributes, staff) ?? { root: "C", mode: "major" };
     const { preamble, settimbreId, nextBlockId } = _buildPreamble(
         startId,
         title,
@@ -2453,6 +2447,9 @@ function _buildPartBlocks(
     );
     const { noteBlocks, producedNotes, lastBlockId, firstBlockId } = _processPart(
         partEl,
+        staff,
+        importedVoice,
+        keySignature,
         nextBlockId,
         settimbreId,
         timeSignature,
