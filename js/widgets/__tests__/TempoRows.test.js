@@ -44,7 +44,8 @@ const makeWidgetWindow = () => ({
         input.value = value;
         cell.appendChild(input);
         return input;
-    })
+    }),
+    takeFocus: jest.fn()
 });
 
 describe("TempoRows", () => {
@@ -218,6 +219,64 @@ describe("TempoRows", () => {
             expect(canvas.style.height).toBe("100px");
             expect(click).toHaveBeenCalledWith(0);
         });
+
+        test("makes each tempo canvas keyboard accessible", () => {
+            tempo.BPMs = [100];
+
+            tempo._makeRows(widgetWindow);
+
+            const canvas = tempo.tempoCanvases[0];
+            expect(canvas.getAttribute("tabindex")).toBe("0");
+            expect(canvas.getAttribute("role")).toBe("button");
+            expect(canvas.getAttribute("aria-label")).toBe("Tap tempo");
+
+            const click = jest.spyOn(tempo, "_onCanvasClick");
+            const event = {
+                key: "Enter",
+                preventDefault: jest.fn(),
+                stopPropagation: jest.fn()
+            };
+            canvas.onkeydown(event);
+            expect(event.preventDefault).toHaveBeenCalled();
+            expect(event.stopPropagation).toHaveBeenCalled();
+            expect(click).toHaveBeenCalledWith(0);
+
+            click.mockClear();
+            const spaceEvent = { key: " ", preventDefault: jest.fn(), stopPropagation: jest.fn() };
+            canvas.onkeydown(spaceEvent);
+            expect(spaceEvent.preventDefault).toHaveBeenCalled();
+            expect(click).toHaveBeenCalledWith(0);
+
+            // Held keys do not create repeated taps, but remain consumed.
+            click.mockClear();
+            const repeatEvent = {
+                key: "Enter",
+                repeat: true,
+                preventDefault: jest.fn(),
+                stopPropagation: jest.fn()
+            };
+            canvas.onkeydown(repeatEvent);
+            expect(repeatEvent.preventDefault).toHaveBeenCalled();
+            expect(repeatEvent.stopPropagation).toHaveBeenCalled();
+            expect(click).not.toHaveBeenCalled();
+
+            // Unknown keys do not trigger tap tempo.
+            click.mockClear();
+            canvas.onkeydown({ key: "a", preventDefault: jest.fn(), stopPropagation: jest.fn() });
+            expect(click).not.toHaveBeenCalled();
+        });
+
+        test("focus on a tempo canvas sets the active BPM index", () => {
+            tempo.BPMs = [100, 120];
+
+            tempo._makeRows(widgetWindow);
+
+            const canvas = tempo.tempoCanvases[1];
+            expect(tempo.activeBPMIndex).not.toBe(1);
+            canvas.dispatchEvent(new Event("focus"));
+            expect(tempo.activeBPMIndex).toBe(1);
+            expect(widgetWindow.takeFocus).toHaveBeenCalled();
+        });
     });
 
     describe("_onCanvasClick", () => {
@@ -239,6 +298,26 @@ describe("TempoRows", () => {
             expect(tempo._updateBPM).toHaveBeenCalledWith(0);
             expect(tempo._firstClickTime).toBeNull();
             expect(tempo.activeBPMIndex).toBe(0);
+        });
+
+        test("rounds the tempo to the nearest BPM", () => {
+            jest.setSystemTime(10000);
+            tempo._onCanvasClick(0);
+            // 501 ms is 119.76 a minute.
+            jest.setSystemTime(10501);
+            tempo._onCanvasClick(0);
+
+            expect(tempo.BPMs[0]).toBe(120);
+        });
+
+        test("rounds the tempo down when that is nearer", () => {
+            jest.setSystemTime(10000);
+            tempo._onCanvasClick(0);
+            // 961 ms is 62.43 a minute.
+            jest.setSystemTime(10961);
+            tempo._onCanvasClick(0);
+
+            expect(tempo.BPMs[0]).toBe(62);
         });
 
         test("starts again from the second click when the clicks are too far apart", () => {

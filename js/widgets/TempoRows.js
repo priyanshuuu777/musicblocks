@@ -95,10 +95,28 @@ class TempoRows {
             // The tempo can be set from the interval between successive clicks on the canvas.
             this.tempoCanvases[i].style.cursor = "pointer";
             this.tempoCanvases[i].title = _("Click to tap tempo");
+            this.tempoCanvases[i].setAttribute("tabindex", "0");
+            this.tempoCanvases[i].setAttribute("role", "button");
+            this.tempoCanvases[i].setAttribute("aria-label", _("Tap tempo"));
+            this.tempoCanvases[i].addEventListener("focus", () => {
+                this.activeBPMIndex = i;
+                if (typeof widgetWindow.takeFocus === "function") {
+                    widgetWindow.takeFocus();
+                }
+            });
             this.tempoCanvases[i].onclick = (
                 id => () =>
                     this._onCanvasClick(id)
             )(i);
+            this.tempoCanvases[i].onkeydown = (id => e => {
+                if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.repeat) {
+                        this._onCanvasClick(id);
+                    }
+                }
+            })(i);
 
             this.BPMInputs[i].addEventListener(
                 "keyup",
@@ -129,7 +147,7 @@ class TempoRows {
         if (this._firstClickTime === null) {
             this._firstClickTime = d.getTime();
         } else {
-            newBPM = parseInt((60 * 1000) / (d.getTime() - this._firstClickTime), 10);
+            newBPM = Math.round((60 * 1000) / (d.getTime() - this._firstClickTime));
             const [minBPM, maxBPM] = this._bpmLimits(id);
             if (newBPM >= minBPM && newBPM <= maxBPM) {
                 this.BPMs[id] = newBPM;
